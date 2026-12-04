@@ -18,7 +18,7 @@
 :root{
   --bg:#f2f2f7;--card:#fff;--text:#1c1c1e;--sub:#6c6c70;--sep:#d8d8dd;--fill:#e9e9ee;--bar:rgba(249,249,251,.94);
   --accent:#007aff;--pos:#1f8a3c;--neg:#d70015;--warn:#b25000;
-  --t-work:#007aff;--t-vacation:#1f9d48;--t-sick:#e0352b;--t-flex:#d46b00;--t-free:#8944ab;
+  --t-work:#007aff;--t-vacation:#1f9d48;--t-sick:#e0352b;--t-flex:#d46b00;--t-free:#8944ab;--t-swap:#0a7ea4;
   --l1:#fff1c2;--l1t:#6b4e00;--l2:#ffd2a1;--l2t:#7a3300;--l3:#ffb3ad;--l3t:#7d0010;
   --sym1:#ffd8a8;--sym2:#ff9f40;--sym3:#c2410c;
   --chart1:#007aff;--chart2:#8944ab;--grid:#e6e6eb;--ref:#8e8e93;
@@ -28,7 +28,7 @@
 @media (prefers-color-scheme:dark){:root{
   --bg:#000;--card:#1c1c1e;--text:#f2f2f7;--sub:#98989f;--sep:#38383a;--fill:#2c2c2e;--bar:rgba(22,22,24,.92);
   --accent:#0a84ff;--pos:#30d158;--neg:#ff6961;--warn:#ffb340;
-  --t-work:#0a84ff;--t-vacation:#30b955;--t-sick:#ff5a4f;--t-flex:#ff9f0a;--t-free:#bf5af2;
+  --t-work:#0a84ff;--t-vacation:#30b955;--t-sick:#ff5a4f;--t-flex:#ff9f0a;--t-free:#bf5af2;--t-swap:#64d2ff;
   --l1:#4a3d10;--l1t:#ffe08a;--l2:#5a3210;--l2t:#ffc07a;--l3:#5c1a1a;--l3t:#ff9d96;
   --sym1:#7a4a1a;--sym2:#d9782b;--sym3:#ffb37a;
   --chart1:#0a84ff;--chart2:#bf5af2;--grid:#2c2c2e;--ref:#8e8e93;
@@ -153,6 +153,7 @@ textarea.note{width:100%;margin-top:14px;border:0;border-radius:12px;background:
 @supports not (background:color-mix(in srgb,red 10%,transparent)){.tag{background:var(--fill)}}
 .tag.miss{--c:var(--warn)}
 .tag.hol{--c:var(--t-free)}
+.tag.swap{--c:var(--t-swap)}
 .actions{display:grid;grid-template-columns:1fr auto;gap:10px;margin:10px 0}
 .actions .btn{margin:0}
 .actions .btn.gray{width:auto;padding:14px 18px}
@@ -214,7 +215,7 @@ textarea.note{width:100%;margin-top:14px;border:0;border-radius:12px;background:
 <script>
 'use strict';
 /* ================= Grundlagen ================= */
-const KEY='az_data_v1', APP_ID='arbeitszeit-befinden', APP_VERSION='1.0';
+const KEY='az_data_v1', APP_ID='arbeitszeit-befinden', APP_VERSION='1.1';
 const WD=['So','Mo','Di','Mi','Do','Fr','Sa'];
 const WDL=['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
 const MON=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
@@ -253,11 +254,16 @@ const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
 
 /* ================= Daten ================= */
 function defaultData(){return{app:APP_ID,version:1,created:todayStr(),settings:{
-  name:'',week:[0,8,8,8,8,8,0],vacationPerYear:30,carry:{},startBalance:0,startDate:todayStr(),state:'RP',xmas:'normal',
-  autoBreak:false,symptoms:DEFAULT_SYMPTOMS.map(s=>({...s})),backupDays:7,lastBackup:null,hideInstall:false,onboarded:false},days:{}}}
+  name:'',schedules:[{from:'',week:[0,8,8,8,8,8,0]}],vacationPerYear:30,vacByYear:{},carry:{},startBalance:0,startDate:todayStr(),state:'RP',xmas:'normal',
+  autoBreak:false,symptoms:DEFAULT_SYMPTOMS.map(s=>({...s})),backupDays:7,lastBackup:null,hideInstall:false,onboarded:false},days:{},swaps:[]}}
 let D;
-function migrate(d){const def=defaultData();d.settings=Object.assign(def.settings,d.settings||{});d.days=d.days||{};
-  if(!Array.isArray(d.settings.week)||d.settings.week.length!==7)d.settings.week=def.settings.week;
+function migrate(d){const def=defaultData();const old=d.settings||{};const hadSched=Array.isArray(old.schedules)&&old.schedules.length>0;
+  d.settings=Object.assign(def.settings,old);d.days=d.days||{};
+  if(!hadSched){const w=Array.isArray(old.week)&&old.week.length===7?old.week.slice():[0,8,8,8,8,8,0];d.settings.schedules=[{from:'',week:w}]}
+  d.settings.schedules=d.settings.schedules.filter(x=>x&&Array.isArray(x.week)&&x.week.length===7).sort((a,b)=>(a.from||'').localeCompare(b.from||''));
+  if(!d.settings.schedules.length)d.settings.schedules=[{from:'',week:[0,8,8,8,8,8,0]}];
+  d.settings.schedules[0].from='';delete d.settings.week;
+  d.settings.vacByYear=d.settings.vacByYear||{};d.swaps=Array.isArray(d.swaps)?d.swaps.filter(w=>w&&w.a&&w.b):[];
   if(!Array.isArray(d.settings.symptoms))d.settings.symptoms=def.settings.symptoms;
   d.settings.carry=d.settings.carry||{};d.app=APP_ID;return d}
 function load(){try{const raw=localStorage.getItem(KEY);D=raw?migrate(JSON.parse(raw)):defaultData()}catch(e){D=defaultData()}}
@@ -294,8 +300,20 @@ function holidays(y,st){const key=y+st;if(holCache[key])return holCache[key];con
   add(y+'-12-25','1. Weihnachtstag');add(y+'-12-26','2. Weihnachtstag');
   return holCache[key]=h}
 function holidayName(s){return holidays(+s.slice(0,4),D.settings.state)[s]||null}
-function sollMin(s){if(holidayName(s))return 0;let m=Math.round((+D.settings.week[dow(s)]||0)*60);const md=s.slice(5);
+function weekFor(s){const sc=D.settings.schedules;let w=sc[0].week;for(const x of sc){if(!x.from||x.from<=s)w=x.week}return w}
+function curWeek(){return weekFor(todayStr())}
+function baseSoll(s){let m=Math.round((+weekFor(s)[dow(s)]||0)*60);const md=s.slice(5);
   if(md==='12-24'||md==='12-31'){if(D.settings.xmas==='half')m=Math.round(m/2);else if(D.settings.xmas==='free')m=0}return m}
+function swapPartner(s){for(const w of D.swaps){if(w.a===s)return w.b;if(w.b===s)return w.a}return null}
+function sollMin(s){if(holidayName(s))return 0;const p=swapPartner(s);return baseSoll(p||s)}
+function swapCheck(s,p){if(!p)return{ok:false,msg:'Bitte einen Tag wählen.'};if(p===s)return{ok:false,msg:'Bitte einen anderen Tag wählen.'};
+  if(holidayName(s)||holidayName(p))return{ok:false,msg:'Feiertage können nicht getauscht werden.'};
+  if(swapPartner(s))return{ok:false,msg:'Dieser Tag ist schon getauscht.'};
+  if(swapPartner(p))return{ok:false,msg:fmtDate(p)+' ist schon mit einem anderen Tag getauscht.'};
+  const fs=baseSoll(s)===0,fp=baseSoll(p)===0;if(fs===fp)return{ok:false,msg:fs?'Der gewählte Tag ist ebenfalls frei.':'Der gewählte Tag ist ebenfalls ein Arbeitstag.'};
+  const work=fs?s:p,off=fs?p:s;return{ok:true,msg:`<b>${WD[dow(work)]}, ${fmtDate(work)}</b> wird Arbeitstag (Soll ${fmtDur(baseSoll(off))}), <b>${WD[dow(off)]}, ${fmtDate(off)}</b> wird frei.`}}
+function defaultPartner(s){const mon=addDays(s,-((dow(s)+6)%7));const free=baseSoll(s)===0;const c=[];for(let i=0;i<7;i++){const d=addDays(mon,i);if(d!==s&&swapCheck(s,d).ok)c.push(d)}
+  if(!c.length)return '';const pref=free?5:1;return c.find(d=>dow(d)===pref)||(free?c[c.length-1]:c[0])}
 
 /* ================= Berechnungen ================= */
 function calc(s,e,live){if(e===undefined)e=D.days[s];const soll=sollMin(s);
@@ -315,9 +333,10 @@ function calc(s,e,live){if(e===undefined)e=D.days[s];const soll=sollMin(s);
   r.diff=r.ist-soll;return r}
 function breakHint(c){if(D.settings.autoBreak)return '';if(c.net>540&&c.brk<45)return 'Bei mehr als 9 Std. Arbeit sind gesetzlich mindestens 45 Min. Pause vorgesehen.';if(c.net>360&&c.brk<30)return 'Bei mehr als 6 Std. Arbeit sind gesetzlich mindestens 30 Min. Pause vorgesehen.';return ''}
 function balance(until){let b=Math.round(parseNum(D.settings.startBalance)*60);for(const s in D.days){if(s>until)continue;const c=calc(s,D.days[s],false);if(c.complete)b+=c.diff}return b}
+function vacEnt(y){const v=D.settings.vacByYear||{};if(v[y]!=null&&v[y]!=='')return parseNum(v[y]);const ys=Object.keys(v).map(Number).filter(k=>k<y).sort((a,b)=>b-a);return ys.length?parseNum(v[ys[0]]):parseNum(D.settings.vacationPerYear)}
 function vacStats(y){let used=0,planned=0,sick=0;const t=todayStr();for(const s in D.days){if(!s.startsWith(y+'-'))continue;if(sollMin(s)===0)continue;const e=D.days[s];const f=e.half?.5:1;
     if(e.type==='vacation'){if(s<=t)used+=f;else planned+=f}if(e.type==='sick'&&s<=t)sick+=f}
-  const ent=parseNum(D.settings.vacationPerYear)+parseNum(D.settings.carry[y]);return{ent,used,planned,left:ent-used-planned,sick}}
+  const ent=vacEnt(y)+parseNum(D.settings.carry[y]);return{ent,used,planned,left:ent-used-planned,sick}}
 function isMissing(s){const t=todayStr();if(s>=t||s<D.settings.startDate||sollMin(s)===0)return false;const e=D.days[s];if(!e)return true;const ty=e.type||'work';return(ty==='work'||e.half)&&!(e.start&&e.end)}
 function weekStats(t){const mon=addDays(t,-((dow(t)+6)%7));let ist=0,soll=0;for(let i=0;i<7;i++){const s=addDays(mon,i);soll+=sollMin(s);if(s<=t){const c=calc(s,D.days[s],true);ist+=c.ist}}return{ist,soll}}
 function stats(days){const r={workDays:0,net:0,credit:0,soll:0,diff:0,vac:0,sick:0,load:[],stress:[],energy:[],symDays:0,sym:{},entries:0,long:[],normal:[]};
@@ -355,7 +374,8 @@ function wellHtml(s){const e=D.days[s]||{};const w=e.well||{};const sy=e.sym||{}
   <textarea class="note" data-field="note" data-date="${s}" rows="2" placeholder="Notiz zum Tag (z. B. was los war) …">${esc(e.note||'')}</textarea></div>`}
 function refreshWell(s){$$(`[data-well="${s}"]`).forEach(el=>{el.outerHTML=wellHtml(s)})}
 
-function banners(){let h='';const n=Object.keys(D.days).length;
+function banners(){let h='';
+  if(ui.newVersion)h+=`<div class="hint"><div><b>Neue Version ${esc(ui.newVersion)} ist da.</b> Deine Daten bleiben erhalten.<br><button class="btn" data-act="doUpdate">Jetzt aktualisieren</button></div></div>`;const n=Object.keys(D.days).length;
   if(isIOS&&!isStandalone()&&!D.settings.hideInstall)h+=`<div class="hint"><div><b>Als App installieren:</b> Unten auf <b>Teilen</b> tippen → <b>„Zum Home-Bildschirm“</b>. Dann startet sie wie eine normale App und die Daten bleiben dauerhaft gespeichert.</div><button class="x" data-act="hideInstall" aria-label="Ausblenden">×</button></div>`;
   if(!D.settings.onboarded)h+=`<div class="hint"><div><b>Willkommen!</b> Stell einmal kurz deine Sollzeiten, das Bundesland und deine Urlaubstage ein.<br><button class="btn" data-act="goSettings">Zu den Einstellungen</button></div><button class="x" data-act="onboarded" aria-label="Ausblenden">×</button></div>`;
   const bd=+D.settings.backupDays||0;const ds=daysSince(D.settings.lastBackup);
@@ -370,7 +390,8 @@ function vToday(){const t=todayStr();const run=runningEntry();const s=run||t;con
   else if(run){status=`<span class="pill green">● Bei der Arbeit</span> seit ${esc(e.start)} Uhr${s!==t?' (gestern)':''}`;btns=`<button class="btn big orange" data-act="breakToggle">Pause</button><button class="btn big red" data-act="clockOut">Feierabend</button>`}
   else if(e&&e.start&&e.end){status=`<span class="pill blue">✓ Feierabend</span> ${esc(e.start)}–${esc(e.end)} Uhr`;btns=`<button class="btn big gray wide" data-act="clockIn">Weiterarbeiten</button>`}
   else if(e&&type!=='work'&&!e.half){status=`<span class="pill" style="color:${TCOL[type]}">${TYPES[type]}</span>`;big=`<div class="bigtime word">${type==='vacation'?'Urlaub – genieß ihn!':type==='sick'?'Gute Besserung!':type==='flex'?'Gleittag':'Freier Tag'}</div>`;btns=`<button class="btn gray wide" data-act="clockIn">Trotzdem Arbeit erfassen</button>`}
-  else{status=`<span class="pill">Noch nicht eingestempelt</span>${e&&e.half?` · ½ ${TYPES[type]}`:''}`;btns=`<button class="btn big wide" data-act="clockIn">Arbeit beginnen</button>`}
+  else{status=(c.soll?`<span class="pill">Noch nicht eingestempelt</span>`:`<span class="pill">Heute frei</span>`)+(e&&e.half?` · ½ ${TYPES[type]}`:'');btns=`<button class="btn big wide" data-act="clockIn">Arbeit beginnen</button>`}
+  const spT=swapPartner(s);if(spT)status+=` · getauscht mit ${WD[dow(spT)]}, ${fmtDate(spT)}`;
   const pct=c.soll?Math.min(100,Math.round(c.net/c.soll*100)):0;
   h+=`<section class="card clock"><div class="status">${status}</div>${big}
    <div class="muted small tnum">Pause <span id="liveBrk">${fmtDur(c.brk)}</span> · Soll ${fmtDur(c.soll)}${c.credit?` · Gutschrift ${fmtDur(c.credit)}`:''}</div>
@@ -398,6 +419,7 @@ function dayRow(s){const e=D.days[s];const c=calc(s,e,true);const hol=holidayNam
     if(!e.start&&type==='work'&&!miss&&hasWell(e)&&!sub.length)sub.push('Befinden erfasst');
     if(c.complete||c.running){right=`<b>${fmtDur(c.ist)}</b>`;if(c.complete&&(c.soll||c.diff))right+=`<small class="${c.diff<0?'neg':c.diff>0?'pos':'muted'}">${fmtDur(c.diff,true)}</small>`}}
   if(miss)title+=`<span class="tag miss">fehlt</span>`;
+  const sp=swapPartner(s);if(sp){if(!e&&!c.soll)title+=`<span class="muted">frei</span>`;title+=`<span class="tag swap">Tausch</span>`;sub.unshift('getauscht mit '+WD[dow(sp)]+' '+fmtDate(sp).slice(0,6))}
   if(!title)title=`<span class="muted">${c.soll?(s>t?'':'–'):'frei'}</span>`;
   const off=!e&&!c.soll;
   return `<button class="dayrow${s===t?' today':''}${off?' off':''}" data-act="edit" data-date="${s}"><div class="dnum"><b>${+s.slice(8)}</b><small>${WD[dow(s)]}</small></div><div class="dmain"><div class="dtitle">${title}</div>${sub.length?`<div class="dsub">${esc(sub.join(' · '))}</div>`:''}</div><div class="dright">${right}</div></button>`}
@@ -430,7 +452,7 @@ function showTip(el,ev){const tip=$('#tip');const parts=(el.dataset.tip||'').spl
   const r=el.getBoundingClientRect();tip.classList.add('on');const tw=tip.offsetWidth,th=tip.offsetHeight;
   let x=r.left+r.width/2-tw/2;x=Math.max(8,Math.min(innerWidth-tw-8,x));let yy=r.top-th-6;if(yy<8)yy=r.bottom+6;tip.style.left=x+'px';tip.style.top=yy+'px'}
 function hideTip(){const t=$('#tip');if(t)t.classList.remove('on');$$('.hit.sel').forEach(x=>x.classList.remove('sel'))}
-function typicalSoll(){const v=D.settings.week.filter(x=>+x>0).map(Number);if(!v.length)return 0;const cnt={};v.forEach(x=>cnt[x]=(cnt[x]||0)+1);return +Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0]}
+function typicalSoll(){const v=curWeek().filter(x=>+x>0).map(Number);if(!v.length)return 0;const cnt={};v.forEach(x=>cnt[x]=(cnt[x]||0)+1);return +Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0]}
 
 function vAna(){const t=todayStr();let days,label,nav,items1=[],items2=[];
   if(ui.ana==='month'){const m=ui.anaMonth;days=monthDays(m).filter(s=>s<=t);label=monthLabel(m);
@@ -477,13 +499,23 @@ function vAna(){const t=todayStr();let days,label,nav,items1=[],items2=[];
   <p class="foot">Die Auswertung zeigt nur Zusammenhänge in deinen eigenen Einträgen – keine medizinische Bewertung. Für Gespräche mit Arzt oder Arbeitgeber eignet sich der Excel-Export.</p>`;
   return h}
 
-function vSettings(){const S=D.settings;const y=+todayStr().slice(0,4);const order=[1,2,3,4,5,6,0];const sum=S.week.reduce((a,b)=>a+(+b||0),0);
+function vSettings(){const S=D.settings;const y=+todayStr().slice(0,4);const order=[1,2,3,4,5,6,0];const sc=S.schedules;
+  if(ui.schedIdx==null||ui.schedIdx>=sc.length)ui.schedIdx=Math.max(0,sc.indexOf(sc.slice().reverse().find(x=>!x.from||x.from<=todayStr())));
+  const si=ui.schedIdx,W=sc[si].week,sum=W.reduce((a,b)=>a+(+b||0),0);
+  const schedLabel=i=>i===0?(sc.length>1?'bis '+fmtDate(addDays(sc[1].from,-1)):'immer'):'ab '+fmtDate(sc[i].from);
+  const schedSeg=sc.length<2?'':sc.length<=3?`<div class="seg">${sc.map((x,i)=>`<button class="${i===si?'on':''}" data-act="schedSel" data-i="${i}">${schedLabel(i)}</button>`).join('')}</div>`:`<section class="card list"><div class="row"><span class="lbl">Zeitraum</span><select data-schedsel="1">${sc.map((x,i)=>`<option value="${i}" ${i===si?'selected':''}>${schedLabel(i)}</option>`).join('')}</select></div></section>`;
   const sw=(attr,on)=>`<label class="sw"><input type="checkbox" ${attr} ${on?'checked':''}><span></span></label>`;
   return `<header class="lt"><h1>Einstellungen</h1></header>
   <h2 class="sec">Arbeitszeit</h2><section class="card list">
    <div class="row"><span class="lbl">Name <small>erscheint im Excel-Export</small></span><input type="text" data-set="name" value="${esc(S.name)}" placeholder="optional" style="max-width:50%;text-align:right"></div>
-   ${order.map(i=>`<div class="row"><span class="lbl">${WDL[i]}</span><input class="num" type="text" inputmode="decimal" data-week="${i}" value="${fmtNum(+S.week[i]||0,2)}"><span class="unit">Std.</span></div>`).join('')}
+  </section>
+  <h2 class="sec">Sollzeiten</h2>${schedSeg}
+  <section class="card list">
+   ${si>0?`<div class="row"><span class="lbl">Gültig ab</span><input type="date" data-schedfrom="1" value="${esc(sc[si].from)}"></div>`:''}
+   ${order.map(i=>`<div class="row"><span class="lbl">${WDL[i]}</span><input class="num" type="text" inputmode="decimal" data-week="${i}" value="${fmtNum(+W[i]||0,2)}"><span class="unit">Std.</span></div>`).join('')}
    <div class="row"><span class="lbl">Wochenarbeitszeit</span><span class="val">${fmtNum(sum,2)} Std.</span></div>
+   <button class="row tap" data-act="schedAdd"><span class="lbl">＋ Neue Sollzeiten ab einem Datum <small>wenn sich Arbeitstage oder Stunden ändern – frühere Tage bleiben richtig</small></span></button>
+   ${sc.length>1?`<button class="row tap dangerrow" data-act="schedDel"><span class="lbl">Diesen Zeitraum löschen</span></button>`:''}
   </section>
   <section class="card list">
    <div class="row"><span class="lbl">Bundesland <small>für die Feiertage</small></span><select data-set="state">${Object.keys(STATES).map(k=>`<option value="${k}" ${S.state===k?'selected':''}>${STATES[k]}</option>`).join('')}</select></div>
@@ -491,7 +523,7 @@ function vSettings(){const S=D.settings;const y=+todayStr().slice(0,4);const ord
    <div class="row"><span class="lbl">Mindestpause automatisch <small>zieht 30 Min. (ab 6 Std.) bzw. 45 Min. (ab 9 Std.) ab, wenn weniger erfasst</small></span>${sw('data-set="autoBreak"',S.autoBreak)}</div>
   </section>
   <h2 class="sec">Urlaub &amp; Überstunden</h2><section class="card list">
-   <div class="row"><span class="lbl">Urlaubstage pro Jahr</span><input class="num" type="text" inputmode="decimal" data-set="vacationPerYear" value="${fmtNum(parseNum(S.vacationPerYear),1)}"><span class="unit">Tage</span></div>
+   <div class="row"><span class="lbl">Urlaubsanspruch ${y} <small>ganzes Jahr; bei weniger Arbeitstagen meist anteilig</small></span><input class="num" type="text" inputmode="decimal" data-vac="${y}" value="${fmtNum(vacEnt(y),1)}"><span class="unit">Tage</span></div>
    <div class="row"><span class="lbl">Resturlaub aus ${y-1} <small>wird ${y} dazugerechnet</small></span><input class="num" type="text" inputmode="decimal" data-carry="${y}" value="${fmtNum(parseNum(S.carry[y]),1)}"><span class="unit">Tage</span></div>
    <div class="row"><span class="lbl">Überstunden-Übertrag <small>Stand beim Start der App, minus = Minusstunden</small></span><input class="num" type="text" inputmode="text" data-set="startBalance" value="${fmtNum(parseNum(S.startBalance),2)}"><span class="unit">Std.</span></div>
    <div class="row"><span class="lbl">Erfassung seit <small>ab hier werden fehlende Tage markiert</small></span><input type="date" data-set="startDate" value="${esc(S.startDate)}"></div>
@@ -517,7 +549,7 @@ function vSettings(){const S=D.settings;const y=+todayStr().slice(0,4);const ord
 function openSheet(html){const sh=$('#sheet');sh.innerHTML=html;sh.scrollTop=0;sh.classList.add('open');document.body.classList.add('locked');hideTip()}
 function refreshSheet(html){const sh=$('#sheet');const st=sh.scrollTop;sh.innerHTML=html;sh.scrollTop=st}
 function closeSheet(){if(ui.sheet==='edit'&&ui.edit){cleanup(ui.edit);save()}ui.sheet=null;ui.edit=null;$('#sheet').classList.remove('open');document.body.classList.remove('locked');render()}
-function openEditor(s){ui.sheet='edit';ui.edit=s;openSheet(edHtml(s))}
+function openEditor(s){ui.sheet='edit';ui.edit=s;ui.swapOpen=false;openSheet(edHtml(s))}
 function edSum(s){const c=calc(s,D.days[s],true);const bh=breakHint(c);
   return `<div class="sumline"><div><small>Gearbeitet</small><b>${fmtDur(c.net)}</b></div><div><small>Soll</small><b>${fmtDur(c.soll)}</b></div><div><small>Differenz</small><b class="${c.diff<0?'neg':c.diff>0?'pos':''}">${(c.complete||c.running)?fmtDur(c.diff,true):'–'}</b></div></div>
   ${c.credit?`<div class="muted small" style="text-align:center;margin-top:8px">inkl. Gutschrift ${fmtDur(c.credit)} (${TYPES[D.days[s].type]})</div>`:''}
@@ -541,9 +573,16 @@ function edHtml(s){const e=D.days[s]||{type:'work'};const type=e.type||'work';co
     <div class="row"><span class="lbl">Pause pauschal <small>falls ohne Uhrzeit</small></span><input type="number" inputmode="numeric" min="0" step="5" data-ed="pauseMin" value="${e.pauseMin||''}" placeholder="0"><span class="unit">Min.</span></div>
    </section>`:''}
    <section class="card" id="edSum">${edSum(s)}</section>
+   ${swapHtml(s)}
    <h2 class="sec">Befinden</h2><section class="card">${wellHtml(s)}</section>
    ${D.days[s]?`<button class="btn danger" data-act="delDay">Eintrag für diesen Tag löschen</button>`:''}
   </div>`}
+function swapHtml(s){const p=swapPartner(s);
+  if(p)return `<h2 class="sec">Tausch</h2><section class="card list"><div class="row"><span class="lbl">Getauscht mit ${WD[dow(p)]}, ${fmtDate(p)}<small>${sollMin(s)?'Dieser Tag ist dafür ein Arbeitstag.':'Dieser Tag ist dafür frei.'}</small></span></div><button class="row tap" data-act="swapGo" data-date="${p}"><span class="lbl">Zum getauschten Tag</span><span class="val">›</span></button><button class="row tap dangerrow" data-act="swapDel"><span class="lbl">Tausch aufheben</span></button></section>`;
+  if(holidayName(s)||(baseSoll(s)===0&&(dow(s)===0||dow(s)===6)))return '';
+  if(!ui.swapOpen)return `<section class="card list"><button class="row tap" data-act="swapOpen"><span class="lbl">Freien Tag tauschen … <small>${baseSoll(s)?'diesen Tag frei nehmen und dafür an einem freien Tag arbeiten':'an diesem freien Tag arbeiten und dafür an einem anderen Tag frei haben'}</small></span><span class="val">›</span></button></section>`;
+  const free=baseSoll(s)===0;const r=swapCheck(s,ui.swapWith);
+  return `<h2 class="sec">Freien Tag tauschen</h2><section class="card list"><div class="row"><span class="lbl">${free?'Hier arbeiten, dafür frei am':'Hier frei, dafür arbeiten am'}</span><input type="date" data-swapwith value="${esc(ui.swapWith||'')}"></div><div class="row"><span class="lbl small" id="swapInfo">${r.msg}</span></div><button class="row tap" data-act="swapAdd"><span class="lbl">Tauschen</span></button></section>`}
 function rangeInfo(){const r=ui.range;if(!r.from||!r.to||r.to<r.from)return 'Bitte Zeitraum wählen.';
   const ds=rangeDays(r.from,r.to).filter(s=>sollMin(s)>0);const n=ds.length*(r.half&&r.from===r.to?.5:1);
   let t=`<b>${fmtNum(n)} ${n===1?'Arbeitstag':'Arbeitstage'}</b> werden eingetragen. Wochenenden und Feiertage werden übersprungen.`;
@@ -583,7 +622,7 @@ const ACT={
   sym(el){const s=el.dataset.date,id=el.dataset.id;const e=entry(s,true);e.sym=e.sym||{};e.sym[id]=((e.sym[id]||0)+1)%4;cleanup(s);save();refreshWell(s)},
   edit(el){openEditor(el.dataset.date)},
   closeSheet(){closeSheet()},
-  edNav(el){cleanup(ui.edit);save();ui.edit=addDays(ui.edit,+el.dataset.d);refreshSheet(edHtml(ui.edit));$('#sheet').scrollTop=0},
+  edNav(el){cleanup(ui.edit);save();ui.edit=addDays(ui.edit,+el.dataset.d);ui.swapOpen=false;refreshSheet(edHtml(ui.edit));$('#sheet').scrollTop=0},
   edType(el){const s=ui.edit;const e=entry(s,true);e.type=el.dataset.type;if(e.type==='work')delete e.half;else delete e.ho;save();refreshSheet(edHtml(s))},
   brkAdd(){const s=ui.edit;const e=entry(s,true);e.breaks=e.breaks||[];const n=e.breaks.length;e.breaks.push(n?{s:'15:00',e:'15:15'}:{s:'12:00',e:'12:30'});save();refreshSheet(edHtml(s))},
   brkDel(el){const s=ui.edit;const e=D.days[s];if(!e||!e.breaks)return;e.breaks.splice(+el.dataset.i,1);save();refreshSheet(edHtml(s))},
@@ -602,6 +641,15 @@ const ACT={
   symAdd(){const inp=$('#symNew');const name=(inp.value||'').trim();if(!name)return;D.settings.symptoms.push({id:'c'+Date.now().toString(36),name,on:true,custom:true});save();render();toast('„'+name+'“ hinzugefügt')},
   symDel(el){const id=el.dataset.id;const x=D.settings.symptoms.find(s=>s.id===id);if(!x||!confirm('„'+x.name+'“ aus der Liste entfernen? Bereits erfasste Tage behalten ihre Angabe.'))return;
     const used=Object.values(D.days).some(e=>e.sym&&e.sym[id]);if(used){x.on=false;x.hidden=true}else D.settings.symptoms=D.settings.symptoms.filter(s=>s.id!==id);save();render()},
+  schedSel(el){ui.schedIdx=+el.dataset.i;render()},
+  schedAdd(){const S=D.settings;const cur=S.schedules[ui.schedIdx||0];let from=todayStr();while(S.schedules.some(x=>x.from===from))from=addDays(from,1);
+    const n={from,week:cur.week.slice()};S.schedules.push(n);S.schedules.sort((a,b)=>(a.from||'').localeCompare(b.from||''));ui.schedIdx=S.schedules.indexOf(n);save();render();toast('Neuer Zeitraum – jetzt „Gültig ab“ und die Stunden anpassen')},
+  schedDel(){const S=D.settings;if(S.schedules.length<2)return;if(!confirm('Diesen Sollzeiten-Zeitraum löschen?'))return;const i=ui.schedIdx||0;S.schedules.splice(i,1);S.schedules[0].from='';ui.schedIdx=Math.min(i,S.schedules.length-1);save();render()},
+  swapOpen(){ui.swapOpen=true;ui.swapWith=defaultPartner(ui.edit);refreshSheet(edHtml(ui.edit))},
+  swapAdd(){const s=ui.edit,p=ui.swapWith;const r=swapCheck(s,p);if(!r.ok){toast(r.msg.replace(/<[^>]+>/g,''));return}D.swaps.push({a:s,b:p});ui.swapOpen=false;save();refreshSheet(edHtml(s));toast('Getauscht ✓')},
+  swapDel(){const s=ui.edit;D.swaps=D.swaps.filter(w=>w.a!==s&&w.b!==s);save();refreshSheet(edHtml(s));toast('Tausch aufgehoben')},
+  swapGo(el){cleanup(ui.edit);save();ui.edit=el.dataset.date;ui.swapOpen=false;refreshSheet(edHtml(ui.edit));$('#sheet').scrollTop=0},
+  doUpdate(){doUpdate()},
   backup(){doBackup()},
   restore(){$('#fileIn').value='';$('#fileIn').click()},
   export(el){const k=el.dataset.kind;const t=todayStr();
@@ -633,7 +681,12 @@ document.addEventListener('change',ev=>{const t=ev.target;const S=D.settings;
   if(t.dataset.set){const k=t.dataset.set;let v=t.type==='checkbox'?t.checked:t.value;
     if(k==='vacationPerYear'||k==='startBalance')v=parseNum(v);if(k==='backupDays')v=+v;if(k==='startDate'&&!v)v=todayStr();
     S[k]=v;if(k!=='name')S.onboarded=true;save();render();return}
-  if(t.dataset.week!=null){S.week[+t.dataset.week]=Math.max(0,Math.min(24,parseHours(t.value)));S.onboarded=true;save();render();return}
+  if(t.dataset.week!=null){S.schedules[ui.schedIdx||0].week[+t.dataset.week]=Math.max(0,Math.min(24,parseHours(t.value)));S.onboarded=true;save();render();return}
+  if(t.dataset.vac){S.vacByYear[t.dataset.vac]=parseNum(t.value);S.onboarded=true;save();render();return}
+  if(t.dataset.schedsel){ui.schedIdx=+t.value;render();return}
+  if(t.dataset.schedfrom){const cur=S.schedules[ui.schedIdx];const v=t.value;if(!cur||!v||S.schedules.some(x=>x!==cur&&x.from===v)){toast('Bitte ein anderes Datum wählen.');render();return}
+    cur.from=v;S.schedules.sort((a,b)=>(a.from||'').localeCompare(b.from||''));ui.schedIdx=S.schedules.indexOf(cur);save();render();return}
+  if(t.dataset.swapwith!=null){ui.swapWith=t.value;const el=$('#swapInfo');if(el)el.innerHTML=swapCheck(ui.edit,t.value).msg;return}
   if(t.dataset.carry){S.carry[t.dataset.carry]=parseNum(t.value);save();render();return}
   if(t.dataset.symon){const x=S.symptoms.find(s=>s.id===t.dataset.symon);if(x){x.on=t.checked;save()}return}
   if(t.id==='fileIn'&&t.files&&t.files[0])doRestore(t.files[0]);
@@ -728,6 +781,7 @@ function buildWorkbook(from,to,label){const S={head:1,date:2,time:3,dec:4,int:5,
   for(const s of days){const e=D.days[s];const c=calc(s,e,false);const hol=holidayName(s);const miss=isMissing(s);const ty=e?(e.type||'work'):null;
     let art='';if(e){if(ty==='work')art=e.start?'Arbeit':(miss?'nicht erfasst':'');else art=TYPES[ty]+(e.half?' (halber Tag)':'')}else if(miss)art='nicht erfasst';
     if(hol)art=art?art+' · '+hol:'Feiertag: '+hol;
+    const spx=swapPartner(s);if(spx)art=(art?art+' · ':'')+'getauscht mit '+fmtDate(spx)+(c.soll?' (Arbeitstag)':' (frei)');
     const w=(e&&e.well)||{},sy=(e&&e.sym)||{};const done=!!(e&&e.start&&e.end);
     if(done){tot.brk+=c.brk;tot.net+=c.net}tot.cr+=c.credit;tot.soll+=c.soll;if(e&&c.complete)tot.diff+=c.diff;
     if(w.load)tot.load.push(w.load);if(w.stress)tot.stress.push(w.stress);if(w.energy)tot.energy.push(w.energy);syms.forEach((x,i)=>{if(sy[x.id])tot.sym[i]++});
@@ -761,8 +815,7 @@ function buildWorkbook(from,to,label){const S={head:1,date:2,time:3,dec:4,int:5,
   /* 4: Info */
   const yrs=[];for(let y=+from.slice(0,4);y<=+to.slice(0,4);y++)yrs.push(y);const t=todayStr();
   const ir=[[{v:'Arbeitszeit & Befinden – Export',s:S.title}],[],[{v:'Name',s:S.bold},D.settings.name||'–'],[{v:'Zeitraum',s:S.bold},fmtDate(from)+' – '+fmtDate(to)],[{v:'Erstellt am',s:S.bold},fmtDate(t)+', '+nowHM()+' Uhr'],
-    [{v:'Bundesland (Feiertage)',s:S.bold},STATES[D.settings.state]||D.settings.state],[{v:'Sollzeiten',s:S.bold},[1,2,3,4,5,6,0].map(i=>WD[i]+' '+fmtNum(+D.settings.week[i]||0,2)).join(' · ')],
-    [{v:'Wochenarbeitszeit (Std.)',s:S.bold},{v:D.settings.week.reduce((a,b)=>a+(+b||0),0),s:S.dec}],[{v:'Überstundenkonto heute (Std.)',s:S.bold},{v:balance(t)/60,s:S.dec}],[]];
+    [{v:'Bundesland (Feiertage)',s:S.bold},STATES[D.settings.state]||D.settings.state],...D.settings.schedules.map((x,i,a)=>[{v:('Sollzeiten '+(i===0?(a.length>1?'bis '+fmtDate(addDays(a[1].from,-1)):''):'ab '+fmtDate(x.from))).trim(),s:S.bold},[1,2,3,4,5,6,0].map(j=>WD[j]+' '+fmtNum(+x.week[j]||0,2)).join(' · ')+'  (= '+fmtNum(x.week.reduce((q,r)=>q+(+r||0),0),2)+' Std./Woche)']),[{v:'Überstundenkonto heute (Std.)',s:S.bold},{v:balance(t)/60,s:S.dec}],[]];
   for(const y of yrs){const vs=vacStats(y);ir.push([{v:'Urlaub '+y,s:S.bold},`Anspruch ${fmtNum(vs.ent)} · genommen ${fmtNum(vs.used)} · geplant ${fmtNum(vs.planned)} · übrig ${fmtNum(vs.left)} · krank ${fmtNum(vs.sick)} Tage`])}
   ir.push([],[{v:'Legende',s:S.bold}],['Belastung, Stress','1 = sehr gering … 5 = sehr hoch'],['Energie','1 = erschöpft … 5 = voller Energie'],['Beschwerden','1 = leicht, 2 = mittel, 3 = stark'],['Gutschrift','Urlaub, Krankheit und bezahlt freie Tage werden mit der Sollzeit angerechnet'],['Differenz','Gearbeitet + Gutschrift − Soll (nur für erfasste Tage)']);
   sheets.push({name:'Info',rows:ir,widths:[30,90]});
@@ -771,14 +824,23 @@ function exportRange(from,to,label,suffix){try{const parts=buildWorkbook(from,to
     const nm=(D.settings.name||'').replace(/[^\wäöüÄÖÜß-]+/g,'_').replace(/^_|_$/g,'');
     shareFile(blob,`Arbeitszeit_${nm?nm+'_':''}${suffix}.xlsx`).then(ok=>{if(ok&&!isMobile)toast('Excel-Datei gespeichert ✓')})}catch(e){alert('Export fehlgeschlagen: '+e.message)}}
 
+/* ================= Updates ================= */
+function isNewer(a,b){const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<Math.max(x.length,y.length);i++){const d=(x[i]||0)-(y[i]||0);if(d)return d>0}return false}
+let lastCheck=0;
+async function checkUpdate(){if(!location.protocol.startsWith('http')||navigator.onLine===false||Date.now()-lastCheck<6e5)return;lastCheck=Date.now();
+  try{const r=await fetch('./index.html?check='+Date.now(),{cache:'no-store'});if(!r.ok)return;const m=(await r.text()).match(/APP_VERSION='([\d.]+)'/);
+    if(m&&isNewer(m[1],APP_VERSION)){ui.newVersion=m[1];if(ui.tab==='today'&&!ui.sheet)render()}}catch(e){}}
+async function doUpdate(){save();try{if('caches' in window){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}
+    if(navigator.serviceWorker){const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.update().catch(()=>{})))}}catch(e){}location.reload()}
+
 /* ================= Start ================= */
-load();render();
+load();render();checkUpdate();
 let lastDay=todayStr();
 setInterval(()=>{const a=document.activeElement;const typing=a&&(a.tagName==='TEXTAREA'||a.tagName==='INPUT'||a.tagName==='SELECT');
   if(todayStr()!==lastDay){lastDay=todayStr();if(!typing&&!ui.sheet)render();return}
   if(ui.tab==='today'&&!ui.sheet&&!typing&&runningEntry())render();
   else if(ui.sheet==='edit'&&$('#edSum')&&D.days[ui.edit]&&D.days[ui.edit].start&&!D.days[ui.edit].end)$('#edSum').innerHTML=edSum(ui.edit)},30000);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){clearTimeout(saveTimer);save()}else if(!ui.sheet)render()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){clearTimeout(saveTimer);save()}else{if(!ui.sheet)render();checkUpdate()}});
 window.addEventListener('pagehide',()=>save());
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});

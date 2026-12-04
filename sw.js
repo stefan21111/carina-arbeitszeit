@@ -1,5 +1,5 @@
 /* Offline-Betrieb: App-Dateien werden auf dem Gerät zwischengespeichert. */
-const CACHE = 'arbeitszeit-v1.0';
+const CACHE = 'arbeitszeit-v1.1';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -17,7 +17,9 @@ self.addEventListener('activate', (e) => {
 /* Erst aus dem Zwischenspeicher antworten, im Hintergrund aktualisieren. */
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  /* Update-Prüfung der App geht immer direkt ins Netz */
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.searchParams.has('check')) return;
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then((hit) => {
       const net = fetch(req)
